@@ -28,7 +28,7 @@ namespace bug_report {
 
 struct FormOptions {
   std::string fontFamily;               // a family the consumer already loaded into RmlUi
-  std::string heading = "Report a bug"; // the form's title line
+  std::string heading = "Feedback"; // the form's title line
 };
 
 class Form {

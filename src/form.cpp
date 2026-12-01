@@ -214,7 +214,7 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
   rml += "</div>"
          "<label for=\"summary\">Summary</label>"
          "<input type=\"text\" class=\"text\" id=\"summary\" maxlength=\"200\"/>"
-         "<label for=\"description\">What happened, and what you expected</label>"
+         "<label for=\"description\">What happened, or what you would like</label>"
          "<textarea id=\"description\"></textarea>";
   if (!others.empty()) {
     rml += "<span id=\"attached\">Also attached: ";
@@ -228,7 +228,7 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
   }
   rml +=
       "<span id=\"error\"></span>"
-      "<div id=\"actions\"><span id=\"hint\">Drag on a picture to mark the bug &#183; Esc cancel "
+      "<div id=\"actions\"><span id=\"hint\">Drag on a picture to mark it &#183; Esc cancel "
       "&#183; Ctrl+Enter save</span><button id=\"clear\">Clear marks</button>"
       "<button id=\"cancel\">Cancel</button><button id=\"save\">Save</button></div>"
       "</div></body></rml>";
