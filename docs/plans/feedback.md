@@ -9,3 +9,7 @@ bug reports, so bug report could be renamed to feedback or treated as such.
 - The player-facing name becomes "Feedback": the form's heading, the menu row and the prompts that open it.
 - One field (asked 2026-12-01, built): a separate title and description are unnecessary; one feedback
   textarea is enough. The form has one textarea; the report's title is its first line.
+
+## State
+Built 2026-12-01 (bug-report 5b804b5, 2903610; psxport 5a174cdb): the form is "Feedback" with one field, and a PSX
+report names the running title. Reports still land in `bug-reports/`.
