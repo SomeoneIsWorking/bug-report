@@ -15,7 +15,7 @@ describe the bug. The report is saved as a folder anyone (or any agent) can read
   (renamed to its final name) or discarded (removed). The application writes its captures into
   `draft.path_for(name)` and records them with `attach`.
 - **`Form`** is a modal RmlUi document loaded into the application's *own* context. It shows every
-  picture attachment side by side, lists the rest, and collects a summary and description.
+  picture attachment side by side, lists the rest, and collects the feedback in one field (its first line is the summary).
 - **The application owns** the hotkey, freezing, what to capture, the render interface (which must
   decode the pictures it attaches through `LoadTexture`), fonts, and where `<root>` is.
 
@@ -51,7 +51,7 @@ case bug_report::Form::Outcome::Editing:
 }
 ```
 
-Keys in the form: Escape cancels, Ctrl+Enter saves, Enter in the summary moves to the description.
+Keys in the form: Escape cancels, Ctrl+Enter saves.
 
 ## Verifying
 

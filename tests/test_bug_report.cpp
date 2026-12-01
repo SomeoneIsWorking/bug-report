@@ -183,8 +183,8 @@ void testForm(Rml::Context &context, NullRenderInterface &render) {
     // RmlUi has no styled size for gives its content no width at all.
     if (Rml::ElementDocument *laidOut = context.GetDocument(0)) {
       const float contextWidth = static_cast<float>(context.GetDimensions().x);
-      Rml::Element *summary = laidOut->GetElementById("summary");
-      CHECK(summary != nullptr && summary->GetClientWidth() > contextWidth * 0.8F);
+      Rml::Element *feedback = laidOut->GetElementById("feedback");
+      CHECK(feedback != nullptr && feedback->GetClientWidth() > contextWidth * 0.8F);
       Rml::ElementList pictures;
       laidOut->GetElementsByClassName(pictures, "picture");
       CHECK(!pictures.empty());
@@ -202,20 +202,17 @@ void testForm(Rml::Context &context, NullRenderInterface &render) {
     Rml::ElementDocument *document = context.GetDocument(0);
     CHECK(document != nullptr);
     if (document != nullptr) {
-      auto *summary =
-          rmlui_dynamic_cast<Rml::ElementFormControl *>(document->GetElementById("summary"));
-      auto *description =
-          rmlui_dynamic_cast<Rml::ElementFormControl *>(document->GetElementById("description"));
-      CHECK(summary != nullptr && description != nullptr);
-      if (summary != nullptr && description != nullptr) {
-        summary->SetValue("Floor clip");
-        description->SetValue("Fell through");
+      auto *feedback =
+          rmlui_dynamic_cast<Rml::ElementFormControl *>(document->GetElementById("feedback"));
+      CHECK(feedback != nullptr);
+      if (feedback != nullptr) {
+        feedback->SetValue("\n  Floor clip  \nFell through");
       }
       const lucent::bug_report::PlayerText text = form.text();
       CHECK(text.summary == "Floor clip");
       CHECK(text.description == "Fell through");
 
-      // Enter in the summary moves on; it does not save.
+      // Enter is a new line; it does not save.
       sendKey(context, Rml::Input::KI_RETURN, 0);
       CHECK(form.outcome() == bug_report::Form::Outcome::Editing);
       sendKey(context, Rml::Input::KI_RETURN, Rml::Input::KM_CTRL);
