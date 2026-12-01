@@ -3,13 +3,14 @@
 // The form lives in the CONSUMER's RmlUi context: the application keeps its own render interface,
 // system interface, fonts, event routing and frame loop, and this class only loads, drives and
 // unloads one modal document. It shows every picture attachment (Screenshot / Reference) side by
-// side, lists the other attachments, and takes a one-line summary and a free-text description.
+// side, lists the other attachments, and takes the player's feedback in one text field, whose first
+// line is the report's summary.
 //
 // Pictures are loaded through the context's render interface by file path, so that interface's
 // `LoadTexture` must decode the image format the application wrote (PNG in practice).
 //
-// Keys: Escape cancels; Ctrl+Enter saves (Enter in the summary moves to the description).
-// Mouse: dragging on a picture marks the region where the bug shows (several are allowed);
+// Keys: Escape cancels; Ctrl+Enter saves.
+// Mouse: dragging on a picture marks a region the feedback is about (several are allowed);
 // "Clear marks" removes them. Marks come back in text() with the typed words.
 #pragma once
 
@@ -27,7 +28,7 @@ class Context;
 namespace bug_report {
 
 struct FormOptions {
-  std::string fontFamily;               // a family the consumer already loaded into RmlUi
+  std::string fontFamily;           // a family the consumer already loaded into RmlUi
   std::string heading = "Feedback"; // the form's title line
 };
 
@@ -39,7 +40,7 @@ public:
     Cancelled,     // the player cancelled; the consumer discards the draft
   };
 
-  // Load and show the form for `draft`, focused on the summary. The draft must stay open and the
+  // Load and show the form for `draft`, focused on its text. The draft must stay open and the
   // context must stay alive while the form exists; destroying the form closes its document. When
   // the document cannot be loaded, loaded() is false and outcome() is Cancelled, so a consumer's
   // ordinary cancel path cleans up.
@@ -52,7 +53,7 @@ public:
   Outcome outcome() const;
   lucent::bug_report::PlayerText text() const;
 
-  // A save the consumer could not complete (an empty summary, a disk error): show why and return
+  // A save the consumer could not complete (no text, a disk error): show why and return
   // to Editing so the player can fix it.
   void rejectSave(std::string_view reason);
 

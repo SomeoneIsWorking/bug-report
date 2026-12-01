@@ -130,7 +130,7 @@ label {
   margin-top: 10dp;
   margin-bottom: 4dp;
 }
-input.text, textarea {
+textarea {
   display: block;
   box-sizing: border-box;
   width: 100%;
@@ -139,12 +139,10 @@ input.text, textarea {
   border: 1dp #565a69;
   border-radius: 4dp;
   color: #f2f2f6;
+  height: 9em;
 }
-input.text:focus, textarea:focus {
+textarea:focus {
   border-color: #7fa8ff;
-}
-textarea {
-  height: 7.5em;
 }
 #attached {
   display: block;
@@ -212,10 +210,8 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
     rml += "</span></div>";
   }
   rml += "</div>"
-         "<label for=\"summary\">Summary</label>"
-         "<input type=\"text\" class=\"text\" id=\"summary\" maxlength=\"200\"/>"
-         "<label for=\"description\">What happened, or what you would like</label>"
-         "<textarea id=\"description\"></textarea>";
+         "<label for=\"feedback\">What happened, or what you would like</label>"
+         "<textarea id=\"feedback\"></textarea>";
   if (!others.empty()) {
     rml += "<span id=\"attached\">Also attached: ";
     for (std::size_t i = 0; i < others.size(); ++i) {
@@ -226,12 +222,11 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
     }
     rml += "</span>";
   }
-  rml +=
-      "<span id=\"error\"></span>"
-      "<div id=\"actions\"><span id=\"hint\">Drag on a picture to mark it &#183; Esc cancel "
-      "&#183; Ctrl+Enter save</span><button id=\"clear\">Clear marks</button>"
-      "<button id=\"cancel\">Cancel</button><button id=\"save\">Save</button></div>"
-      "</div></body></rml>";
+  rml += "<span id=\"error\"></span>"
+         "<div id=\"actions\"><span id=\"hint\">Drag on a picture to mark it &#183; Esc cancel "
+         "&#183; Ctrl+Enter save</span><button id=\"clear\">Clear marks</button>"
+         "<button id=\"cancel\">Cancel</button><button id=\"save\">Save</button></div>"
+         "</div></body></rml>";
   return rml;
 }
 
@@ -287,8 +282,8 @@ public:
     }
     fitFrames();
     mDocument->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Document);
-    if (Rml::Element *summary = mDocument->GetElementById("summary")) {
-      summary->Focus();
+    if (Rml::Element *feedback = mDocument->GetElementById("feedback")) {
+      feedback->Focus();
     }
   }
 
@@ -343,11 +338,6 @@ public:
       event.StopPropagation();
     } else if (key == Rml::Input::KI_RETURN && ctrl) {
       mOutcome = Outcome::SaveRequested;
-      event.StopPropagation();
-    } else if (key == Rml::Input::KI_RETURN && focusedId() == "summary") {
-      if (Rml::Element *description = mDocument->GetElementById("description")) {
-        description->Focus();
-      }
       event.StopPropagation();
     }
   }
@@ -538,12 +528,6 @@ private:
     mMarks.clear();
   }
 
-  std::string focusedId() const {
-    Rml::Context *context = mDocument->GetContext();
-    Rml::Element *focus = context != nullptr ? context->GetFocusElement() : nullptr;
-    return focus != nullptr ? focus->GetId() : std::string();
-  }
-
   Rml::ElementDocument *mDocument = nullptr;
   Outcome mOutcome = Outcome::Editing;
   std::vector<PictureFrame> mFrames;
@@ -566,13 +550,24 @@ Form::Outcome Form::outcome() const {
   return mImpl->outcome();
 }
 
+// The first line is the summary; the lines after it are the description.
 PlayerText Form::text() const {
-  return PlayerText{mImpl->valueOf("summary"), mImpl->valueOf("description"), mImpl->marks()};
+  const std::string feedback = mImpl->valueOf("feedback");
+  const std::size_t start = feedback.find_first_not_of(" \t\r\n");
+  if (start == std::string::npos) {
+    return PlayerText{{}, {}, mImpl->marks()};
+  }
+  const std::size_t end = feedback.find('\n', start);
+  std::string summary =
+      feedback.substr(start, end == std::string::npos ? std::string::npos : end - start);
+  summary.erase(summary.find_last_not_of(" \t\r") + 1);
+  std::string description = end == std::string::npos ? std::string() : feedback.substr(end + 1);
+  return PlayerText{std::move(summary), std::move(description), mImpl->marks()};
 }
 
 void Form::fill(const PlayerText &text) {
-  mImpl->setValue("summary", text.summary);
-  mImpl->setValue("description", text.description);
+  mImpl->setValue("feedback",
+                  text.description.empty() ? text.summary : text.summary + "\n" + text.description);
   mImpl->setMarks(text.marks);
 }
 
