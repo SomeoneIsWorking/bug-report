@@ -98,6 +98,33 @@ public:
   int filmPictures = 0;
 };
 
+void sendKey(Rml::Context &context, Rml::Input::KeyIdentifier key, int modifiers) {
+  context.ProcessKeyDown(key, modifiers);
+  context.ProcessKeyUp(key, modifiers);
+}
+
+// A press at `from` and a release at `to`, as fractions of a picture frame.
+struct Stroke {
+  Rml::Vector2f from;
+  Rml::Vector2f to;
+};
+
+void dragOn(Rml::Context &context, Rml::Element &frame, const Stroke &stroke) {
+  const Rml::Vector2f from = stroke.from;
+  const Rml::Vector2f to = stroke.to;
+  const Rml::Vector2f origin = frame.GetAbsoluteOffset(Rml::BoxArea::Content);
+  const Rml::Vector2f size = frame.GetBox().GetSize(Rml::BoxArea::Content);
+  const auto at = [&](Rml::Vector2f fraction) {
+    return Rml::Vector2i{static_cast<int>(origin.x + fraction.x * size.x),
+                         static_cast<int>(origin.y + fraction.y * size.y)};
+  };
+  context.ProcessMouseMove(at(from).x, at(from).y, 0);
+  context.ProcessMouseButtonDown(0, 0);
+  context.ProcessMouseMove(at(to).x, at(to).y, 0);
+  context.ProcessMouseButtonUp(0, 0);
+  context.Update();
+}
+
 bool near(double value, double expected) {
   return value > expected - 0.02 && value < expected + 0.02;
 }
@@ -114,6 +141,23 @@ void testMarking(Rml::Context &context, Rml::ElementDocument &document, bug_repo
   if (frames.size() != 1) {
     return;
   }
+  // Dragged right-to-left and bottom-to-top: the mark is still the box between the two points.
+  dragOn(context, *frames[0], {.from = {0.75F, 0.6F}, .to = {0.25F, 0.2F}});
+  std::vector<lucent::bug_report::Mark> marks = form.text().marks;
+  CHECK(marks.size() == 1);
+  if (marks.size() == 1) {
+    CHECK(marks[0].file == "screen.png");
+    CHECK(near(marks[0].x, 0.25) && near(marks[0].y, 0.2));
+    CHECK(near(marks[0].width, 0.5) && near(marks[0].height, 0.4));
+  }
+  Rml::ElementList drawn;
+  document.GetElementsByClassName(drawn, "mark");
+  CHECK(drawn.size() == 1);
+
+  // A press without a drag is a click, not a mark.
+  dragOn(context, *frames[0], {.from = {0.5F, 0.5F}, .to = {0.5F, 0.5F}});
+  CHECK(form.text().marks.size() == 1);
+
   // The box lies where on the picture the mark says.
   form.fill({"Here", "", {{"screen.png", 0.25, 0.2, 0.5, 0.4}}});
   context.Update();
@@ -127,7 +171,9 @@ void testMarking(Rml::Context &context, Rml::ElementDocument &document, bug_repo
     CHECK(near(at.x / picture.x, 0.25) && near(at.y / picture.y, 0.2));
     CHECK(near(boxes[0]->GetBox().GetSize(Rml::BoxArea::Content).x / picture.x, 0.5));
   }
-  form.fill({});
+  if (Rml::Element *clear = document.GetElementById("clear")) {
+    clear->Click();
+  }
   CHECK(form.text().marks.empty());
   boxes.clear();
   document.GetElementsByClassName(boxes, "mark");
@@ -185,7 +231,10 @@ void testForm(Rml::Context &context, NullRenderInterface &render) {
       CHECK(text.summary == "Floor clip");
       CHECK(text.description == "Fell through");
 
-      form.requestSave();
+      // Enter is a new line; it does not save.
+      sendKey(context, Rml::Input::KI_RETURN, 0);
+      CHECK(form.outcome() == bug_report::Form::Outcome::Editing);
+      sendKey(context, Rml::Input::KI_RETURN, Rml::Input::KM_CTRL);
       CHECK(form.outcome() == bug_report::Form::Outcome::SaveRequested);
       form.rejectSave("disk full");
       CHECK(form.outcome() == bug_report::Form::Outcome::Editing);
@@ -198,6 +247,10 @@ void testForm(Rml::Context &context, NullRenderInterface &render) {
   }
   context.Update(); // the closed document unloads
   CHECK(context.GetNumDocuments() == 0);
+
+  bug_report::Form escaped(context, *draft, options);
+  sendKey(context, Rml::Input::KI_ESCAPE, 0);
+  CHECK(escaped.outcome() == bug_report::Form::Outcome::Cancelled);
 
   bug_report::Form driven(context, *draft, options);
   driven.fill(lucent::bug_report::PlayerText{
@@ -319,7 +372,10 @@ void testBeforeAndAfterTheSave(Rml::Context &context, NullRenderInterface &rende
   form.requestOpenFolder();
   CHECK(opened == *saved);
   CHECK(form.outcome() == bug_report::Form::Outcome::ShowingSaved);
-  form.requestClose();
+  // The Ctrl+Enter that saved, still held, does not take the page away; Enter does.
+  sendKey(context, Rml::Input::KI_RETURN, Rml::Input::KM_CTRL);
+  CHECK(form.outcome() == bug_report::Form::Outcome::ShowingSaved);
+  sendKey(context, Rml::Input::KI_RETURN, 0);
   CHECK(form.outcome() == bug_report::Form::Outcome::Closed);
 }
 
