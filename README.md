@@ -32,7 +32,7 @@ lucent::bug_report::Draft::prune_abandoned(root);                 // once, at st
 std::string error;
 auto draft = lucent::bug_report::Draft::open(root, "My Game", std::chrono::system_clock::now(), error);
 write_png(*draft->path_for("screen.png", error), pixels);
-draft->attach("screen.png", lucent::bug_report::AttachmentRole::Screenshot, "The screen", error);
+draft->attach("screen.png", lucent::bug_report::AttachmentRole::Screenshot, "What you saw", error);
 draft->add_fact("frame", std::to_string(frame));
 draft->set_reproduction({"Replay the recorded input", {}, "my-game --replay repro.pad"});
 

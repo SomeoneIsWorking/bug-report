@@ -235,7 +235,7 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
            "<button id=\"include\"></button></div>";
   }
   rml += "</div>"
-         "<label for=\"feedback\">What happened, or what to change</label>"
+         "<label for=\"feedback\">What happened, or what you would like</label>"
          "<textarea id=\"feedback\"></textarea>";
   if (!others.empty()) {
     rml += "<span id=\"attached\">Also attached: ";
