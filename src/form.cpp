@@ -3,6 +3,7 @@
 #include "film.h"
 
 #include <lucent/bug_report.h>
+#include <lucent/text.h>
 
 #include <RmlUi/Core.h>
 
@@ -164,11 +165,19 @@ textarea {
 textarea:focus {
   border-color: #7fa8ff;
 }
-#attached {
+#contents {
   display: block;
   color: #a9abb8;
   font-size: 14dp;
   margin-top: 10dp;
+}
+#folder {
+  display: block;
+  margin: 10dp 0;
+  padding: 6dp 8dp;
+  background-color: #0e0f13;
+  border-radius: 4dp;
+  word-break: break-word;
 }
 #error {
   display: block;
@@ -199,10 +208,10 @@ button {
 button:hover, button:focus {
   background-color: #454857;
 }
-button#save {
+button#save, button#close {
   background-color: #2f66d6;
 }
-button#save:hover, button#save:focus {
+button#save:hover, button#save:focus, button#close:hover, button#close:focus {
   background-color: #4078ea;
 }
 )";
@@ -217,10 +226,8 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
   rml += "\"; }</style></head><body><div id=\"panel\"><h1>";
   rml += escapeRml(options.heading);
   rml += "</h1><div id=\"pictures\">";
-  std::vector<const Attachment *> others;
   for (const Attachment &attachment : report.attachments) {
     if (!is_picture(attachment.role)) {
-      others.push_back(&attachment);
       continue;
     }
     rml += "<div class=\"picture\"><div class=\"frame\"><img src=\"";
@@ -237,21 +244,52 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
   rml += "</div>"
          "<label for=\"feedback\">What happened, or what to change</label>"
          "<textarea id=\"feedback\"></textarea>";
-  if (!others.empty()) {
-    rml += "<span id=\"attached\">Also attached: ";
-    for (std::size_t i = 0; i < others.size(); ++i) {
-      if (i != 0) {
-        rml += ", ";
-      }
-      rml += escapeRml(others[i]->label.empty() ? others[i]->file : others[i]->label);
-    }
-    rml += "</span>";
-  }
-  rml += "<span id=\"error\"></span>"
+  rml += "<span id=\"contents\"></span><span id=\"error\"></span>"
          "<div id=\"actions\"><span id=\"hint\">Drag on a picture to mark it &#183; Esc cancel "
          "&#183; Ctrl+Enter save</span><button id=\"clear\">Clear marks</button>"
          "<button id=\"cancel\">Cancel</button><button id=\"save\">Save</button></div>"
          "</div></body></rml>";
+  return rml;
+}
+
+// What goes with the report, for the line that says so: its files by their labels, then the names
+// of its facts. `recording` is empty when none goes along.
+std::string contentsOf(const Report &report, const std::string &recording) {
+  std::string out = "In the report: the words";
+  const auto pictures = std::ranges::count_if(report.attachments, [](const Attachment &entry) {
+    return is_picture(entry.role);
+  });
+  if (pictures > 0) {
+    out += ", " + lucent::text::counted(static_cast<std::size_t>(pictures), "picture");
+  }
+  if (!recording.empty()) {
+    out += ", " + recording;
+  }
+  for (const Attachment &attachment : report.attachments) {
+    // The recording joins the attachments at the save; it is named above.
+    if (!is_picture(attachment.role) &&
+        attachment.role != lucent::bug_report::AttachmentRole::Recording) {
+      out += ", " + (attachment.label.empty() ? attachment.file : attachment.label);
+    }
+  }
+  for (std::size_t i = 0; i < report.facts.size(); ++i) {
+    out += (i == 0 ? "; also: " : ", ") + report.facts[i].name;
+  }
+  return out;
+}
+
+std::string buildSavedPage(const std::filesystem::path &folder, const FormOptions &options) {
+  std::string rml = "<h1>Saved</h1><span>The report is in this folder:</span><span id=\"folder\">";
+  rml += escapeRml(lucent::text::utf8(folder));
+  rml += "</span><span id=\"note\">";
+  rml += escapeRml(options.savedNote);
+  rml += "</span><div id=\"actions\">";
+  if (options.openFolder) {
+    rml += "<button id=\"open-folder\">Open the folder</button>";
+  }
+  rml += "<button id=\"close\">";
+  rml += escapeRml(options.closeLabel);
+  rml += "</button></div>";
   return rml;
 }
 
@@ -273,7 +311,8 @@ double clamp01(double value) {
 std::string actionOf(Rml::Element *element) {
   for (; element != nullptr; element = element->GetParentNode()) {
     const Rml::String &id = element->GetId();
-    if (id == "save" || id == "cancel" || id == "clear" || id == "include") {
+    if (id == "save" || id == "cancel" || id == "clear" || id == "include" || id == "close" ||
+        id == "open-folder") {
       return id;
     }
   }
@@ -284,7 +323,8 @@ std::string actionOf(Rml::Element *element) {
 
 class Form::Impl final : public Rml::EventListener {
 public:
-  Impl(Rml::Context &context, const Draft &draft, const FormOptions &options) {
+  Impl(Rml::Context &context, const Draft &draft, const FormOptions &options)
+      : mOptions(options), mReport(draft.report()) {
     // The document's URL sits inside the draft directory, so each picture's relative src resolves
     // to the file the application wrote there (RmlUi joins src onto the document's directory).
     const std::string url = (draft.directory() / "bug-report.rml").generic_string();
@@ -307,6 +347,7 @@ public:
     }
     fitFrames();
     addFilm(options.recording);
+    showContents();
     mDocument->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Document);
     if (Rml::Element *feedback = mDocument->GetElementById("feedback")) {
       feedback->Focus();
@@ -329,6 +370,10 @@ public:
   Impl &operator=(Impl &&) = delete;
 
   void ProcessEvent(Rml::Event &event) override {
+    if (mOutcome == Outcome::ShowingSaved) {
+      processSavedPage(event);
+      return;
+    }
     if (mOutcome != Outcome::Editing) {
       return;
     }
@@ -439,8 +484,34 @@ public:
     return true;
   }
 
-  void rejectSave(std::string_view reason) {
+  void showSaved(const std::filesystem::path &folder) {
     if (mDocument == nullptr) {
+      return;
+    }
+    // Everything that pointed into the form goes with its elements.
+    mDrag = Drag{};
+    mFrames.clear();
+    mBoxes.clear();
+    mMarks.clear();
+    mFilm = nullptr;
+    mFolder = folder;
+    mDocument->GetElementById("panel")->SetInnerRML(buildSavedPage(folder, mOptions));
+    mDocument->GetElementById("close")->Focus();
+    mOutcome = Outcome::ShowingSaved;
+  }
+  void closeSaved() {
+    if (mOutcome == Outcome::ShowingSaved) {
+      mOutcome = Outcome::Closed;
+    }
+  }
+  void openFolder() {
+    if (mOutcome == Outcome::ShowingSaved && mOptions.openFolder) {
+      mOptions.openFolder(mFolder);
+    }
+  }
+
+  void rejectSave(std::string_view reason) {
+    if (mDocument == nullptr || mOutcome == Outcome::ShowingSaved) {
       return;
     }
     if (Rml::Element *error = mDocument->GetElementById("error")) {
@@ -472,6 +543,36 @@ private:
     double startY = 0;
     Mark mark;
   };
+
+  void processSavedPage(Rml::Event &event) {
+    if (event.GetId() == Rml::EventId::Click) {
+      const std::string action = actionOf(event.GetTargetElement());
+      if (action == "close") {
+        closeSaved();
+      } else if (action == "open-folder") {
+        openFolder();
+      }
+    } else if (event.GetId() == Rml::EventId::Keydown) {
+      const auto key = static_cast<Rml::Input::KeyIdentifier>(
+          event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN));
+      // The Ctrl+Enter that saved may still be held and repeat.
+      const bool enter =
+          key == Rml::Input::KI_RETURN && event.GetParameter<int>("ctrl_key", 0) == 0;
+      if (key == Rml::Input::KI_ESCAPE || enter) {
+        closeSaved();
+        event.StopPropagation();
+      }
+    }
+  }
+
+  void showContents() {
+    std::string recording;
+    if (recordingIncluded()) {
+      recording = lastSeconds();
+      recording.front() = 't'; // inside a sentence
+    }
+    mDocument->GetElementById("contents")->SetInnerRML(escapeRml(contentsOf(mReport, recording)));
+  }
 
   // Each frame as wide as its picture is at kPictureHeight, so the fields and buttons fit under the
   // pictures on a wide window.
@@ -517,6 +618,7 @@ private:
     if (mAttached) {
       button->SetProperty(Rml::PropertyId::Display, Rml::Style::Display::None);
     }
+    showContents();
   }
 
   // The pointer as fractions of the frame's content box (which the picture fills exactly).
@@ -624,6 +726,9 @@ private:
     mMarks.clear();
   }
 
+  const FormOptions mOptions;
+  const Report mReport;          // as it was when the form opened
+  std::filesystem::path mFolder; // of the saved report
   Rml::ElementDocument *mDocument = nullptr;
   Outcome mOutcome = Outcome::Editing;
   std::vector<PictureFrame> mFrames;
@@ -694,6 +799,18 @@ bool Form::attachRecording(Draft &draft, int rate, std::string &error) {
 
 void Form::rejectSave(std::string_view reason) {
   mImpl->rejectSave(reason);
+}
+
+void Form::showSaved(const std::filesystem::path &folder) {
+  mImpl->showSaved(folder);
+}
+
+void Form::requestClose() {
+  mImpl->closeSaved();
+}
+
+void Form::requestOpenFolder() {
+  mImpl->openFolder();
 }
 
 void Form::requestSave() {

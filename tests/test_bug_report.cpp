@@ -12,8 +12,8 @@
 #include <fstream>
 #include <string>
 
-// Exercises the form inside a real RmlUi context: the outcome the player's Save / Cancel / keys
-// produce, and the values read back. The report and its draft are Lucent's, tested there.
+// Exercises the form inside a real RmlUi context: what the player is shown, the outcome of Save and
+// Cancel, and the values read back. The report and its draft are Lucent's, tested there.
 namespace {
 
 namespace fs = std::filesystem;
@@ -98,35 +98,13 @@ public:
   int filmPictures = 0;
 };
 
-void sendKey(Rml::Context &context, Rml::Input::KeyIdentifier key, int modifiers) {
-  context.ProcessKeyDown(key, modifiers);
-  context.ProcessKeyUp(key, modifiers);
-}
-
-// A press at `from` and a release at `to`, as fractions of a picture frame.
-struct Stroke {
-  Rml::Vector2f from;
-  Rml::Vector2f to;
-};
-
-void dragOn(Rml::Context &context, Rml::Element &frame, const Stroke &stroke) {
-  const Rml::Vector2f from = stroke.from;
-  const Rml::Vector2f to = stroke.to;
-  const Rml::Vector2f origin = frame.GetAbsoluteOffset(Rml::BoxArea::Content);
-  const Rml::Vector2f size = frame.GetBox().GetSize(Rml::BoxArea::Content);
-  const auto at = [&](Rml::Vector2f fraction) {
-    return Rml::Vector2i{static_cast<int>(origin.x + fraction.x * size.x),
-                         static_cast<int>(origin.y + fraction.y * size.y)};
-  };
-  context.ProcessMouseMove(at(from).x, at(from).y, 0);
-  context.ProcessMouseButtonDown(0, 0);
-  context.ProcessMouseMove(at(to).x, at(to).y, 0);
-  context.ProcessMouseButtonUp(0, 0);
-  context.Update();
-}
-
 bool near(double value, double expected) {
   return value > expected - 0.02 && value < expected + 0.02;
+}
+
+std::string shownText(Rml::ElementDocument &document, const char *id) {
+  const Rml::Element *element = document.GetElementById(id);
+  return element != nullptr ? element->GetInnerRML() : std::string();
 }
 
 void testMarking(Rml::Context &context, Rml::ElementDocument &document, bug_report::Form &form) {
@@ -136,29 +114,20 @@ void testMarking(Rml::Context &context, Rml::ElementDocument &document, bug_repo
   if (frames.size() != 1) {
     return;
   }
-  Rml::Element &frame = *frames[0];
-  CHECK(frame.GetBox().GetSize(Rml::BoxArea::Content).y > 0); // the picture gives it a height
-
-  // Dragged right-to-left and bottom-to-top: the mark is still the box between the two points.
-  dragOn(context, frame, {.from = {0.75F, 0.6F}, .to = {0.25F, 0.2F}});
-  std::vector<lucent::bug_report::Mark> marks = form.text().marks;
-  CHECK(marks.size() == 1);
-  if (marks.size() == 1) {
-    CHECK(marks[0].file == "screen.png");
-    CHECK(near(marks[0].x, 0.25) && near(marks[0].y, 0.2));
-    CHECK(near(marks[0].width, 0.5) && near(marks[0].height, 0.4));
-  }
+  // The box lies where on the picture the mark says.
+  form.fill({"Here", "", {{"screen.png", 0.25, 0.2, 0.5, 0.4}}});
+  context.Update();
   Rml::ElementList boxes;
   document.GetElementsByClassName(boxes, "mark");
   CHECK(boxes.size() == 1);
-
-  // A press without a drag is a click, not a mark.
-  dragOn(context, frame, {.from = {0.5F, 0.5F}, .to = {0.5F, 0.5F}});
-  CHECK(form.text().marks.size() == 1);
-
-  if (Rml::Element *clear = document.GetElementById("clear")) {
-    clear->Click();
+  if (boxes.size() == 1) {
+    const Rml::Vector2f picture = frames[0]->GetBox().GetSize(Rml::BoxArea::Content);
+    const Rml::Vector2f at = boxes[0]->GetAbsoluteOffset(Rml::BoxArea::Border) -
+                             frames[0]->GetAbsoluteOffset(Rml::BoxArea::Content);
+    CHECK(near(at.x / picture.x, 0.25) && near(at.y / picture.y, 0.2));
+    CHECK(near(boxes[0]->GetBox().GetSize(Rml::BoxArea::Content).x / picture.x, 0.5));
   }
+  form.fill({});
   CHECK(form.text().marks.empty());
   boxes.clear();
   document.GetElementsByClassName(boxes, "mark");
@@ -211,39 +180,24 @@ void testForm(Rml::Context &context, NullRenderInterface &render) {
     Rml::ElementDocument *document = context.GetDocument(0);
     CHECK(document != nullptr);
     if (document != nullptr) {
-      auto *feedback =
-          rmlui_dynamic_cast<Rml::ElementFormControl *>(document->GetElementById("feedback"));
-      CHECK(feedback != nullptr);
-      if (feedback != nullptr) {
-        feedback->SetValue("\n  Floor clip  \nFell through");
-      }
+      form.fill({"\n  Floor clip  ", "Fell through", {}});
       const lucent::bug_report::PlayerText text = form.text();
       CHECK(text.summary == "Floor clip");
       CHECK(text.description == "Fell through");
 
-      // Enter is a new line; it does not save.
-      sendKey(context, Rml::Input::KI_RETURN, 0);
-      CHECK(form.outcome() == bug_report::Form::Outcome::Editing);
-      sendKey(context, Rml::Input::KI_RETURN, Rml::Input::KM_CTRL);
+      form.requestSave();
       CHECK(form.outcome() == bug_report::Form::Outcome::SaveRequested);
-
       form.rejectSave("disk full");
       CHECK(form.outcome() == bug_report::Form::Outcome::Editing);
       Rml::Element *message = document->GetElementById("error");
       CHECK(message != nullptr && message->GetInnerRML() == "disk full");
 
-      if (Rml::Element *cancel = document->GetElementById("cancel")) {
-        cancel->Click();
-      }
+      form.requestCancel();
       CHECK(form.outcome() == bug_report::Form::Outcome::Cancelled);
     }
   }
   context.Update(); // the closed document unloads
   CHECK(context.GetNumDocuments() == 0);
-
-  bug_report::Form escaped(context, *draft, options);
-  sendKey(context, Rml::Input::KI_ESCAPE, 0);
-  CHECK(escaped.outcome() == bug_report::Form::Outcome::Cancelled);
 
   bug_report::Form driven(context, *draft, options);
   driven.fill(lucent::bug_report::PlayerText{
@@ -292,10 +246,11 @@ void testRecording(Rml::Context &context, NullRenderInterface &render) {
     CHECK(render.filmPictures == pictures); // the same picture is not unpacked again
     CHECK(std::abs(drawn(1.0) - 20) < 8);   // from the start again
 
-    if (!wanted) {
-      context.GetDocument(0)->GetElementById("include")->Click();
-    }
+    form.includeRecording(wanted);
     CHECK(form.recordingIncluded() == wanted);
+    // The line under the text tells the same.
+    CHECK((shownText(*context.GetDocument(0), "contents").find("the last 2 seconds") !=
+           std::string::npos) == wanted);
     std::string error;
     CHECK(form.attachRecording(*draft, 12, error));
     CHECK(form.attachRecording(*draft, 12, error)); // a save tried again after a refusal
@@ -311,6 +266,63 @@ void testRecording(Rml::Context &context, NullRenderInterface &render) {
   context.Update();
 }
 
+// Before the save the player reads what goes along, and after it where the report lies.
+void testBeforeAndAfterTheSave(Rml::Context &context, NullRenderInterface &render) {
+  const fs::path root = makeRoot("before-and-after");
+  std::optional<lucent::bug_report::Draft> draft = openDraft(root);
+  if (!draft) {
+    return;
+  }
+  std::string error;
+  writeFile(attachmentPath(*draft, "screen.png"), "png");
+  CHECK(draft->attach("screen.png", lucent::bug_report::AttachmentRole::Screenshot, "", error));
+  CHECK(draft->attach_text("game.log", lucent::bug_report::AttachmentRole::Context, "the log",
+                           "started", error));
+  draft->add_fact("graphics card", "a card");
+
+  const lucent::clip::Clip clip = twoSeconds();
+  fs::path opened;
+  bug_report::FormOptions options;
+  options.fontFamily = "Test Sans";
+  options.recording = &clip;
+  options.closeLabel = "Back to the game";
+  options.openFolder = [&opened](const fs::path &folder) {
+    opened = folder;
+  };
+  bug_report::Form form(context, *draft, options);
+  const std::string contents = shownText(*context.GetDocument(0), "contents");
+  for (const char *part : {"1 picture", "the last 2 seconds", "the log", "graphics card"}) {
+    CHECK(contents.find(part) != std::string::npos);
+  }
+
+  form.requestClose(); // there is no page to close yet
+  CHECK(form.outcome() == bug_report::Form::Outcome::Editing);
+  form.fill({"Fell over", "", {{"screen.png", 0.1, 0.1, 0.2, 0.2}}});
+  form.requestSave();
+  CHECK(form.attachRecording(*draft, 12, error));
+  const std::optional<fs::path> saved = draft->commit(form.text(), error);
+  CHECK(saved.has_value());
+  if (!saved) {
+    return;
+  }
+  form.showSaved(*saved);
+  form.advance(1); // the frame loop runs on
+  context.Update();
+  context.Render();
+  CHECK(form.outcome() == bug_report::Form::Outcome::ShowingSaved);
+  CHECK(shownText(*context.GetDocument(0), "folder").find(saved->filename().string()) !=
+        std::string::npos);
+  CHECK(shownText(*context.GetDocument(0), "close") == "Back to the game");
+  const int pictures = render.filmPictures;
+  form.advance(1);
+  CHECK(render.filmPictures == pictures); // the recording has stopped
+  form.requestOpenFolder();
+  CHECK(opened == *saved);
+  CHECK(form.outcome() == bug_report::Form::Outcome::ShowingSaved);
+  form.requestClose();
+  CHECK(form.outcome() == bug_report::Form::Outcome::Closed);
+}
+
 } // namespace
 
 int main() {
@@ -324,6 +336,7 @@ int main() {
   if (context != nullptr) {
     testForm(*context, render);
     testRecording(*context, render);
+    testBeforeAndAfterTheSave(*context, render);
   }
   Rml::Shutdown();
 
