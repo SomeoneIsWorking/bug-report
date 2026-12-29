@@ -10,11 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CXX_SOURCES = (
-    "include/bug_report/report.h",
-    "include/bug_report/draft.h",
     "include/bug_report/form.h",
-    "src/report.cpp",
-    "src/draft.cpp",
+    "src/film.cpp",
+    "src/film.h",
     "src/form.cpp",
     "tests/test_bug_report.cpp",
 )

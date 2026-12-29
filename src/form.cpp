@@ -1,11 +1,15 @@
 #include "bug_report/form.h"
 
+#include "film.h"
+
 #include <lucent/bug_report.h>
 
 #include <RmlUi/Core.h>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -112,6 +116,22 @@ h1 {
   display: block;
   width: 100%;
 }
+.film {
+  display: block;
+  border: 1dp #4b4e5c;
+}
+bug-report-film {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.left-out .film {
+  opacity: 0.25;
+}
+.picture button {
+  margin: 6dp 0 0 0;
+  padding: 4dp 12dp;
+}
 .mark {
   position: absolute;
   border: 2dp #ff5050;
@@ -209,6 +229,11 @@ std::string buildDocument(const Report &report, const FormOptions &options) {
     rml += escapeRml(attachment.label);
     rml += "</span></div>";
   }
+  if (options.recording != nullptr && !options.recording->frames.empty()) {
+    rml += "<div class=\"picture\" id=\"recording\"><div class=\"film\"></div>"
+           "<span class=\"caption\" id=\"recording-state\"></span>"
+           "<button id=\"include\"></button></div>";
+  }
   rml += "</div>"
          "<label for=\"feedback\">What happened, or what you would like</label>"
          "<textarea id=\"feedback\"></textarea>";
@@ -248,7 +273,7 @@ double clamp01(double value) {
 std::string actionOf(Rml::Element *element) {
   for (; element != nullptr; element = element->GetParentNode()) {
     const Rml::String &id = element->GetId();
-    if (id == "save" || id == "cancel" || id == "clear") {
+    if (id == "save" || id == "cancel" || id == "clear" || id == "include") {
       return id;
     }
   }
@@ -281,6 +306,7 @@ public:
       }
     }
     fitFrames();
+    addFilm(options.recording);
     mDocument->Show(Rml::ModalFlag::Modal, Rml::FocusFlag::Document);
     if (Rml::Element *feedback = mDocument->GetElementById("feedback")) {
       feedback->Focus();
@@ -324,6 +350,8 @@ public:
         mOutcome = Outcome::Cancelled;
       } else if (action == "clear") {
         clearMarks();
+      } else if (action == "include") {
+        includeRecording(!mIncluded);
       }
       return;
     }
@@ -375,6 +403,42 @@ public:
     }
   }
 
+  void advance(double seconds) {
+    if (mFilm == nullptr || mClip->seconds <= 0) {
+      return;
+    }
+    mAt = std::fmod(mAt + std::max(seconds, 0.0), mClip->seconds);
+    mFilm->show(mAt);
+  }
+  double recordingAt() const {
+    return mAt;
+  }
+  bool recordingIncluded() const {
+    return mFilm != nullptr && mIncluded;
+  }
+  void includeRecording(bool included) {
+    if (mFilm == nullptr || mAttached) {
+      return;
+    }
+    mIncluded = included;
+    showChoice();
+  }
+
+  bool attachRecording(Draft &draft, int rate, std::string &error) {
+    if (!recordingIncluded() || mAttached) {
+      return true;
+    }
+    constexpr std::string_view kFile = "recording.avi";
+    const std::optional<std::filesystem::path> path = draft.path_for(kFile, error);
+    if (!path || !lucent::clip::write_avi(*mClip, rate, *path, error) ||
+        !draft.attach(kFile, lucent::bug_report::AttachmentRole::Recording, lastSeconds(), error)) {
+      return false;
+    }
+    mAttached = true;
+    showChoice();
+    return true;
+  }
+
   void rejectSave(std::string_view reason) {
     if (mDocument == nullptr) {
       return;
@@ -420,6 +484,38 @@ private:
         shown.frame->SetProperty(Rml::PropertyId::Width,
                                  Rml::Property(kPictureHeight * size.x / size.y, Rml::Unit::VH));
       }
+    }
+  }
+
+  void addFilm(const lucent::clip::Clip *clip) {
+    Rml::Element *picture = mDocument->GetElementById("recording");
+    if (picture == nullptr) {
+      return;
+    }
+    mClip = clip;
+    Rml::Element *box = picture->GetFirstChild();
+    box->SetProperty(Rml::PropertyId::Height, Rml::Property(kPictureHeight, Rml::Unit::VH));
+    box->SetProperty(Rml::PropertyId::Width,
+                     Rml::Property(kPictureHeight * static_cast<float>(clip->width) /
+                                       static_cast<float>(std::max(clip->height, 1)),
+                                   Rml::Unit::VH));
+    mFilm = dynamic_cast<Film *>(box->AppendChild(Film::make(*clip)));
+    showChoice();
+  }
+
+  std::string lastSeconds() const {
+    return "The last " + std::to_string(std::max(1L, std::lround(mClip->seconds))) + " seconds";
+  }
+
+  void showChoice() {
+    mDocument->GetElementById("recording")->SetClass("left-out", !mIncluded);
+    mDocument->GetElementById("recording-state")
+        ->SetInnerRML(lastSeconds() +
+                      (mIncluded ? ", going with the report" : ", not going with the report"));
+    Rml::Element *button = mDocument->GetElementById("include");
+    button->SetInnerRML(mIncluded ? "Leave it out" : "Add it");
+    if (mAttached) {
+      button->SetProperty(Rml::PropertyId::Display, Rml::Style::Display::None);
     }
   }
 
@@ -533,6 +629,11 @@ private:
   std::vector<PictureFrame> mFrames;
   Drag mDrag; // frame is null while nothing is being dragged
   std::vector<Mark> mMarks;
+  const lucent::clip::Clip *mClip = nullptr;
+  Film *mFilm = nullptr; // in the document; null without a recording
+  double mAt = 0;
+  bool mIncluded = true;
+  bool mAttached = false;
   std::vector<Rml::Element *> mBoxes; // every drawn mark box, removed by clearMarks
 };
 
@@ -569,6 +670,26 @@ void Form::fill(const PlayerText &text) {
   mImpl->setValue("feedback",
                   text.description.empty() ? text.summary : text.summary + "\n" + text.description);
   mImpl->setMarks(text.marks);
+}
+
+void Form::advance(double seconds) {
+  mImpl->advance(seconds);
+}
+
+double Form::recordingAt() const {
+  return mImpl->recordingAt();
+}
+
+bool Form::recordingIncluded() const {
+  return mImpl->recordingIncluded();
+}
+
+void Form::includeRecording(bool included) {
+  mImpl->includeRecording(included);
+}
+
+bool Form::attachRecording(Draft &draft, int rate, std::string &error) {
+  return mImpl->attachRecording(draft, rate, error);
 }
 
 void Form::rejectSave(std::string_view reason) {

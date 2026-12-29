@@ -1,10 +1,12 @@
-#include <cmath>
 #include "bug_report/form.h"
 
 #include <lucent/bug_report.h>
+#include <lucent/clip.h>
+#include <lucent/jpeg.h>
 
 #include <RmlUi/Core.h>
 
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -76,7 +78,12 @@ public:
     dimensions = {4, 3};
     return 1;
   }
-  Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override {
+  Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte> bytes,
+                                     Rml::Vector2i dimensions) override {
+    if (dimensions == Rml::Vector2i{16, 8}) {
+      filmRed = bytes[0];
+      ++filmPictures;
+    }
     return 1;
   }
   void ReleaseTexture(Rml::TextureHandle) override {
@@ -87,6 +94,8 @@ public:
   }
 
   Rml::String lastTexture;
+  int filmRed = -1; // of the recording's picture drawn last
+  int filmPictures = 0;
 };
 
 void sendKey(Rml::Context &context, Rml::Input::KeyIdentifier key, int modifiers) {
@@ -246,6 +255,62 @@ void testForm(Rml::Context &context, NullRenderInterface &render) {
   CHECK(driven.outcome() == bug_report::Form::Outcome::SaveRequested);
 }
 
+// Two seconds: a dark picture, then a bright one.
+lucent::clip::Clip twoSeconds() {
+  lucent::clip::Clip clip{.width = 16, .height = 8, .seconds = 2};
+  for (const std::uint8_t shade : {std::uint8_t{20}, std::uint8_t{220}}) {
+    const std::vector<std::uint8_t> pixels(std::size_t{16} * 8 * 4, shade);
+    clip.frames.push_back({.at = static_cast<double>(clip.frames.size()),
+                           .jpeg = lucent::jpeg::encode({pixels, 16, 8}, 90)});
+  }
+  return clip;
+}
+
+// The player sees the last seconds play, and only a recording they leave in goes with the report.
+void testRecording(Rml::Context &context, NullRenderInterface &render) {
+  const fs::path root = makeRoot("recording");
+  const lucent::clip::Clip clip = twoSeconds();
+  bug_report::FormOptions options;
+  options.fontFamily = "Test Sans";
+  options.recording = &clip;
+  for (const bool wanted : {true, false}) {
+    std::optional<lucent::bug_report::Draft> draft = openDraft(root);
+    if (!draft) {
+      return;
+    }
+    bug_report::Form form(context, *draft, options);
+    const auto drawn = [&](double seconds) {
+      form.advance(seconds);
+      context.Update();
+      context.Render();
+      return render.filmRed;
+    };
+    CHECK(std::abs(drawn(0.5) - 20) < 8);
+    CHECK(std::abs(drawn(0.7) - 220) < 8);
+    const int pictures = render.filmPictures;
+    drawn(0.1);
+    CHECK(render.filmPictures == pictures); // the same picture is not unpacked again
+    CHECK(std::abs(drawn(1.0) - 20) < 8);   // from the start again
+
+    if (!wanted) {
+      context.GetDocument(0)->GetElementById("include")->Click();
+    }
+    CHECK(form.recordingIncluded() == wanted);
+    std::string error;
+    CHECK(form.attachRecording(*draft, 12, error));
+    CHECK(form.attachRecording(*draft, 12, error)); // a save tried again after a refusal
+    form.includeRecording(false);
+    CHECK(!form.recordingIncluded() || wanted);
+    const std::optional<fs::path> saved = draft->commit({"Seen", "", {}}, error);
+    CHECK(saved.has_value());
+    if (saved) {
+      CHECK(fs::exists(*saved / "recording.avi") == wanted);
+      CHECK(!wanted || lucent::clip::read_avi(*saved / "recording.avi", error).has_value());
+    }
+  }
+  context.Update();
+}
+
 } // namespace
 
 int main() {
@@ -258,6 +323,7 @@ int main() {
   CHECK(context != nullptr);
   if (context != nullptr) {
     testForm(*context, render);
+    testRecording(*context, render);
   }
   Rml::Shutdown();
 

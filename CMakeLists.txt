@@ -43,6 +43,7 @@ if(NOT TARGET lucent::lucent)
 endif()
 
 add_library(bug_report STATIC
+    src/film.cpp
     src/form.cpp)
 add_library(bug_report::bug_report ALIAS bug_report)
 target_include_directories(bug_report PUBLIC

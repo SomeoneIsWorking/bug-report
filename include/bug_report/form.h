@@ -9,12 +9,16 @@
 // Pictures are loaded through the context's render interface by file path, so that interface's
 // `LoadTexture` must decode the image format the application wrote (PNG in practice).
 //
+// The last seconds before the report, when the application kept them (lucent/clip.h), play in a
+// loop beside the pictures, and the player chooses whether they go with the report.
+//
 // Keys: Escape cancels; Ctrl+Enter saves.
 // Mouse: dragging on a picture marks a region the feedback is about (several are allowed);
 // "Clear marks" removes them. Marks come back in text() with the typed words.
 #pragma once
 
 #include <lucent/bug_report.h>
+#include <lucent/clip.h>
 
 #include <cstdint>
 #include <memory>
@@ -30,6 +34,8 @@ namespace bug_report {
 struct FormOptions {
   std::string fontFamily;           // a family the consumer already loaded into RmlUi
   std::string heading = "Feedback"; // the form's title line
+  // Kept by the consumer as long as the form exists; none, or one without pictures, shows nothing.
+  const lucent::clip::Clip *recording = nullptr;
 };
 
 class Form {
@@ -52,6 +58,18 @@ public:
   bool loaded() const;
   Outcome outcome() const;
   lucent::bug_report::PlayerText text() const;
+
+  // Plays the recording on by the time since the last call; call it every frame.
+  void advance(double seconds);
+  // The recording's moment on show, for a consumer that plays its sound along.
+  double recordingAt() const;
+  // Whether the recording goes with the report: yes until the player leaves it out.
+  bool recordingIncluded() const;
+  void includeRecording(bool included);
+  // Writes the recording into the draft and attaches it, if it is to go along; call it before the
+  // commit. Once it is attached the choice is made, and a second call does nothing. False, with
+  // `error`, when it could not be written.
+  bool attachRecording(lucent::bug_report::Draft &draft, int rate, std::string &error);
 
   // A save the consumer could not complete (no text, a disk error): show why and return
   // to Editing so the player can fix it.

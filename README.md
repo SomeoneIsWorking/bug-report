@@ -36,11 +36,12 @@ draft->attach("screen.png", lucent::bug_report::AttachmentRole::Screenshot, "Wha
 draft->add_fact("frame", std::to_string(frame));
 draft->set_reproduction({"Replay the recorded input", {}, "my-game --replay repro.pad"});
 
-bug_report::Form form(*context, *draft, {.fontFamily = "Fira Sans"});
-// each frame, while frozen: feed events, update and render the context, then:
+bug_report::Form form(*context, *draft, {.fontFamily = "Fira Sans", .recording = &clip}); // the clip is optional
+// each frame, while frozen: feed events, form.advance(seconds), update and render the context, then:
 switch (form.outcome()) {
 case bug_report::Form::Outcome::SaveRequested:
-  if (auto saved = draft->commit(form.text(), error)) { /* done: *saved */ }
+  if (std::optional<std::filesystem::path> saved;
+      form.attachRecording(*draft, 12, error) && (saved = draft->commit(form.text(), error))) { /* done: *saved */ }
   else { form.rejectSave(error); }
   break;
 case bug_report::Form::Outcome::Cancelled:
@@ -52,6 +53,12 @@ case bug_report::Form::Outcome::Editing:
 ```
 
 Keys in the form: Escape cancels, Ctrl+Enter saves.
+
+### The last seconds
+
+An application that keeps its last seconds (Lucent's `lucent/clip_recorder.h` keeps them) hands them over as `recording`. They
+play in a loop beside the pictures, with a button to leave them out. `attachRecording` writes `recording.avi` into the draft, if they are wanted, with the
+role `recording`. The form is silent: `recordingAt()` says which moment it shows, for an application that plays the sound along.
 
 ## Verifying
 
