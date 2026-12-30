@@ -7,7 +7,7 @@ Current focus: the first consumer (Tomba! 2 through psxport) in a real window.
 | Report folder lifecycle (open, attach, commit, discard, prune) | verified | `tests/test_bug_report.cpp` |
 | `report.json` and `README.md` renderings | verified | `tests/test_bug_report.cpp` |
 | Form: load, picture paths, Save/Cancel/keys, rejection | verified | `tests/test_bug_report.cpp` (null renderer and font engine) |
-| The form names what goes along; a page after the save says where the report lies | partial | `tests/test_bug_report.cpp`; not yet seen in a real window |
+| The form names what goes along; a page after the save says where the report lies | verified | `tests/test_bug_report.cpp`; AVPE looked at both in its own picture at 1080p (2026-12-30) |
 | Programmatic fill for keyboardless drivers (`Form::fill`) | verified | `tests/test_bug_report.cpp` |
 | Marking where the bug shows (drag on a picture; fractions in `report.json`, spans in `README.md`) | verified | `tests/test_bug_report.cpp` (a drag inside the form's own context, click-is-not-a-mark, where the box is drawn, Clear, commit refusals); not yet used in a real window |
 | Form laid out at full width (styled scrollbar) | verified | `tests/test_bug_report.cpp` layout checks; reported collapsed in Tomba! 2 before the fix |
